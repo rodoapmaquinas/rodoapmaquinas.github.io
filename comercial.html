@@ -304,6 +304,7 @@ h2{text-transform:none;letter-spacing:0;font-weight:700}
     <button role="tab" data-view="propostas" aria-selected="false">Propostas</button>
     <button role="tab" data-view="pedidos" aria-selected="false">Pedidos</button>
     <button role="tab" data-view="relatorio" aria-selected="false">Relat&#xf3;rio</button>
+    <button role="tab" data-view="metas" aria-selected="false">Metas</button>
     <button role="tab" data-view="pipe-ba" aria-selected="false">Pipeline BA</button>
     <button role="tab" data-view="pipe-pe" aria-selected="false">Pipeline SE&#xb7;AL&#xb7;PE</button>
     <button role="tab" data-view="pipe-all" aria-selected="false">Pipeline Geral</button>
@@ -356,7 +357,7 @@ const MESES=["Outubro","Novembro","Dezembro","Janeiro","Fevereiro","Mar\u00e7o",
 let units=null, procs=null, db=null, canWrite=true, view="painel";
 const SESS_=(()=>{try{return JSON.parse(localStorage.getItem("sessao")||"{}")}catch(e){return {}}})();
 const PERFIL=SESS_.perfil||"", MYREG=PERFIL==="gerente"?(/BA/.test(SESS_.estado||"")?"ba":"pe"):"";
-const ABAS_PERFIL=PERFIL==="financeiro"?["aprovacoes","propostas","pedidos"]:PERFIL==="assistente"?["propostas","pedidos"]:PERFIL==="gerente"?["pipe-"+MYREG,"propostas","pedidos"]:null;
+const ABAS_PERFIL=PERFIL==="financeiro"?["aprovacoes","propostas","pedidos"]:PERFIL==="assistente"?["propostas","pedidos"]:PERFIL==="gerente"?["pipe-"+MYREG,"metas","propostas","pedidos"]:null;
 if(ABAS_PERFIL){view=ABAS_PERFIL[0];document.querySelectorAll('nav [data-view]').forEach(b=>{b.style.display=ABAS_PERFIL.includes(b.dataset.view)?"":"none";b.setAttribute("aria-selected",String(b.dataset.view===view))});}
 const filt={sit:[],grupo:[],filial:[],q:"",com:[]};
 const tog=(a,k)=>a.includes(k)?a.filter(x=>x!==k):[...a,k];
@@ -385,8 +386,9 @@ function render(){
   if(!units||!procs||!vendas){m.innerHTML=`<div class="empty" id="boot">${db===false?"N\u00e3o foi poss\u00edvel abrir os dados nesta visualiza\u00e7\u00e3o. Abra o app pelo claude.ai com sua conta.":"Carregando estoque, processos e vendas\u2026"}</div>`;return}
   if(view==="pipeline")view="pipe-pe";
   if(view.startsWith("pipe-")&&!pipeline){m.innerHTML=`<div class="empty">Carregando pipeline\u2026</div>`;return}
-  m.innerHTML=view==="estoque"?vEstoque():view==="importacao"?vImport():view==="vendas"?vVendas():view==="relatorio"?vRelatorio():view==="aprovacoes"?vAprovacoes():view==="propostas"?vPropostas():view==="pedidos"?vPedidos():view==="acessos"?vAcessos():view.startsWith("pipe-")?vPipeline(view.slice(5)):vPainel();
+  m.innerHTML=view==="estoque"?vEstoque():view==="importacao"?vImport():view==="vendas"?vVendas():view==="relatorio"?vRelatorio():view==="aprovacoes"?vAprovacoes():view==="propostas"?vPropostas():view==="pedidos"?vPedidos():view==="acessos"?vAcessos():view==="metas"?vMetas():view.startsWith("pipe-")?vPipeline(view.slice(5)):vPainel();
   bind();
+  if(view==="metas")bindMetas();
   if(view==="acessos")fillNames();
   if(view==="propostas")bindProps();
   if(view==="aprovacoes")document.querySelectorAll("[data-prop]").forEach(r=>r.addEventListener("click",()=>openProp(r.dataset.prop)));
@@ -877,6 +879,126 @@ async function savePipe(next,msg){if(!db)return;return queue(async()=>{try{
     for(const [reg,id] of Object.entries(regDoc)){const items=next.filter(o=>o.regiao===reg),d=pipeDocs[id];if(JSON.stringify(items)!==JSON.stringify(d.items||[])||JSON.stringify(d.vendedores||[])!==JSON.stringify(vendedores)){const nd={...d,items,vendedores};await db.doc("pipe/"+id).set(nd);pipeDocs={...pipeDocs,[id]:nd}}}
     pipeline=next}
   render();if(msg)toast(msg)}catch(e){toast(e&&e.code==="invalid_argument"?"Sem permiss\u00e3o para editar":"N\u00e3o foi poss\u00edvel salvar. Tente de novo.")}})}
+/* ---------- Metas 2027 (gerência e diretoria) ---------- */
+let metas=null, metasDir=null, pvMes=null, pvErr="";
+const MT_ANO="2027";
+const MT_MESES=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+const mtf={painel:"ger",mes:null,edit:false};
+const MT_EL=i=>i%2===0?["FL 936-E",850000]:["FL 960-E",1250000]; // um mês 936-E, no outro 960-E
+const mtRegPadrao=n=>({diesel:Array(12).fill(n),eletrica:Array(12).fill(1),eletricaModelo:MT_MESES.map((_,i)=>MT_EL(i)[0]),faturamento:MT_MESES.map((_,i)=>n*495000+MT_EL(i)[1])});
+const mtPadrao=()=>({ano:MT_ANO,regioes:{pe:mtRegPadrao(7),ba:mtRegPadrao(5)},posvenda:[...Array(6).fill(200000),...Array(6).fill(250000)],vendedores:{}});
+const mtDirPadrao=()=>{const g=mtPadrao();return {ano:MT_ANO,diesel:Array(12).fill(12),eletrica:Array(12).fill(2),faturamento:g.regioes.pe.faturamento.map((x,i)=>x+g.regioes.ba.faturamento[i]),posvenda:g.posvenda.slice()}};
+const mtM=()=>metas&&metas.regioes?metas:mtPadrao();
+const mtD=()=>metasDir&&metasDir.diesel?metasDir:mtDirPadrao();
+const mtArr=a=>Array.from({length:12},(_,i)=>+((a||[])[i])||0);
+const ehEletrica=g=>/(-E\b|\dE(-|$)|^LT)/i.test(String(g||"").replace(/\s/g,""));
+function mtVendas(){
+  const ok=["vendida","faturada","entregue"];
+  return (vendas||[]).filter(v=>ok.includes(v.etapa)).map(v=>{const d=v.dataFechamento||v.dataEntrega||"";const u=units&&units.find(x=>x.id===v.unitId);const g=u?u.grupo:(v.modeloDesejado||"");return {v,d,mes:d.startsWith(MT_ANO)?+d.slice(5,7)-1:-1,reg:regiaoDe(v),vend:v.vendedor||"",el:ehEletrica(g),valor:+v.valor||0}}).filter(x=>x.mes>=0);
+}
+const mtMesAtual=()=>{if(mtf.mes!=null)return mtf.mes;const t=new Date();return String(t.getFullYear())===MT_ANO?t.getMonth():0};
+const mtJan=m=>{const s=m<6?0:6;return {mes:[m,m],sem:[s,s+5],ano:[0,11]}};
+const somaJ=(a,[i,j])=>{let t=0;for(let k=i;k<=j;k++)t+=+a[k]||0;return t};
+function mtBarra(real,meta,lbl,sub){const p=meta?real/meta:null;const pc=p==null?"\u2014":Math.round(p*100)+"%";const c=p==null?"var(--idle)":p>=1?"var(--ok)":p>=.7?"var(--warn)":"#c2452d";
+  return `<div style="display:flex;flex-direction:column;gap:4px;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span class="muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:600">${lbl}</span><b style="color:${c}">${pc}</b></div><div style="height:10px;border-radius:5px;background:var(--soft);overflow:hidden"><div style="height:100%;width:${Math.min(100,Math.round((p||0)*100))}%;background:${c}"></div></div><div style="font-size:13px"><b>${sub(real)}</b> <span class="muted">de ${sub(meta)}</span></div></div>`}
+const qtd=n=>String(Math.round(n*10)/10).replace(".",",");
+const mtReais=n=>n?"R$ "+(n>=1e6?(n/1e6).toFixed(2).replace(".",",")+" mi":Math.round(n/1000)+" mil"):"R$ 0";
+function mtCartao(titulo,linhas,m){const J=mtJan(m);
+  return `<section class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:14px"><h3 style="margin:0;padding:0;border:0;font-family:var(--display);font-size:18px;letter-spacing:.06em;text-transform:uppercase">${titulo}</h3>${linhas.map(([nome,meta,real,fmt])=>`<div><div style="font-weight:700;margin-bottom:6px">${nome}</div><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px">${[["M\u00eas · "+MT_MESES[m],J.mes],["Semestre "+(m<6?1:2),J.sem],["Ano "+MT_ANO,J.ano]].map(([l,j])=>mtBarra(somaJ(real,j),somaJ(meta,j),l,fmt)).join("")}</div></div>`).join("")}</section>`}
+function mtGrade(titulo,linhas){
+  return `<section class="card"><h3>${titulo}</h3><div class="tbl"><table><thead><tr><th></th>${MT_MESES.map(x=>`<th class="num">${x}</th>`).join("")}<th class="num">Ano</th></tr></thead><tbody>${linhas.map(([nome,meta,real,fmt])=>`<tr><td><b>${esc(nome)}</b><div class="muted" style="font-size:12px">meta / realizado</div></td>${meta.map((x,i)=>{const r=real[i];const c=!x?"":r>=x?"color:var(--ok)":"";return `<td class="num" style="white-space:nowrap"><span class="muted">${fmt(x)}</span><br><b style="${c}">${fmt(r)}</b></td>`}).join("")}<td class="num"><span class="muted">${fmt(somaJ(meta,[0,11]))}</span><br><b>${fmt(somaJ(real,[0,11]))}</b></td></tr>`).join("")}</tbody></table></div></section>`}
+function mtVendedoresDe(reg){const M=mtM();const nomes=new Set([...(vendedores||[]),...Object.keys(M.vendedores||{}),...mtVendas().map(x=>x.vend).filter(Boolean)]);
+  const regDe=n=>{const c=(M.vendedores||{})[n];if(c&&c.reg)return c.reg;const vs=(vendas||[]).filter(v=>v.vendedor===n).map(regiaoDe).filter(Boolean);if(!vs.length)return "";const ba=vs.filter(r=>r==="ba").length;return ba*2>=vs.length?"ba":"pe"};
+  return [...nomes].filter(n=>!reg||regDe(n)===reg).sort().map(n=>({nome:n,reg:regDe(n),meta:mtArr(((M.vendedores||{})[n]||{}).mensal)}));}
+function vMetasGer(m){
+  const V=mtVendas(),M=mtM();
+  const regs=PERFIL==="gerente"?REGIOES.filter(r=>r[0]===MYREG):REGIOES;
+  const ger={ba:"Gestor: M\u00e1rcio Avelar",pe:"Gestor: Gilberto Espada"};
+  return regs.map(([k,l])=>{
+    const rv=V.filter(x=>x.reg===k), R=M.regioes[k]||{diesel:[],eletrica:[]};
+    const real=f=>{const a=Array(12).fill(0);rv.filter(f).forEach(x=>a[x.mes]++);return a};
+    const rd=real(x=>!x.el), re=real(x=>x.el);
+    const rv$=Array(12).fill(0);rv.forEach(x=>rv$[x.mes]+=x.valor);
+    const vs=mtVendedoresDe(k);
+    const linhasV=vs.map(s=>{const a=Array(12).fill(0);rv.filter(x=>x.vend===s.nome).forEach(x=>a[x.mes]++);return [s.nome,s.meta,a,qtd]}).filter(l=>somaJ(l[1],[0,11])||somaJ(l[2],[0,11]));
+    const J=mtJan(m);
+    const tabV=`<section class="card"><h3>Equipe · metas individuais</h3><div class="tbl"><table><thead><tr><th>Vendedor</th><th class="num">M\u00eas</th><th class="num">Semestre</th><th class="num">Ano</th></tr></thead><tbody>${linhasV.length?linhasV.map(([n,me,re2])=>`<tr><td><b>${esc(n)}</b></td>${[J.mes,J.sem,J.ano].map(j=>{const a=somaJ(re2,j),b=somaJ(me,j);return `<td class="num">${a} / ${b||"\u2014"}${b?` <span style="color:${a>=b?"var(--ok)":"var(--muted)"}">(${Math.round(a/b*100)}%)</span>`:""}</td>`}).join("")}</tr>`).join(""):`<tr><td colspan="4" class="muted">Sem metas individuais cadastradas para esta regi\u00e3o.${EH_DIR?" Use “Editar metas”.":""}</td></tr>`}</tbody></table></div></section>`;
+    return `<h2 style="margin:22px 0 4px">${l}</h2><p class="sub">${ger[k]||""} · m\u00e1quinas vendidas (vendida, faturada ou entregue) pela data de fechamento</p>
+    <div style="display:grid;gap:14px">${mtCartao("M\u00e1quinas · "+l,[["Diesel",mtArr(R.diesel),rd,qtd],["El\u00e9tricas",mtArr(R.eletrica),re,qtd],["Total",mtArr(R.diesel).map((x,i)=>x+mtArr(R.eletrica)[i]),rd.map((x,i)=>x+re[i]),qtd],["Faturamento (R$)",mtArr(R.faturamento),rv$,mtReais]],m)}
+    ${tabV}${mtGrade("M\u00eas a m\u00eas · "+l,[["Diesel",mtArr(R.diesel),rd,qtd],["El\u00e9tricas"+(R.eletricaModelo?"":""),mtArr(R.eletrica),re,qtd],["Faturamento",mtArr(R.faturamento),rv$,mtReais]])}
+    ${R.eletricaModelo?`<p class="muted" style="margin:0">El\u00e9trica do m\u00eas: ${R.eletricaModelo.map((x,i)=>MT_MESES[i]+" "+esc(x)).join(" · ")}</p>`:""}</div>`}).join("")+mtPVGer();
+}
+function mtPVGer(){const M=mtM();if(!M.posvenda)return "";const m=mtMesAtual();
+  if(!EH_DIR)return `<h2 style="margin:22px 0 4px">P\u00f3s-venda</h2><p class="sub">Meta de pe\u00e7as e servi\u00e7os (todas as lojas): 1\u00ba semestre ${mtReais(mtArr(M.posvenda)[0])}/m\u00eas · 2\u00ba semestre ${mtReais(mtArr(M.posvenda)[6])}/m\u00eas</p>`;
+  mtCarregarPV();if(!pvMes)return `<section class="card" style="padding:14px 16px;margin-top:14px"><b>P\u00f3s-venda</b><div class="muted">${pvErr&&pvErr!=="carregando"?esc(pvErr):"Carregando faturamento de p\u00f3s-venda\u2026"}</div></section>`;
+  const pv=pvMes.ba.map((x,i)=>x+pvMes.pe[i]);
+  return `<h2 style="margin:22px 0 4px">P\u00f3s-venda</h2><p class="sub">Pe\u00e7as e servi\u00e7os faturados (NFs) · todas as lojas</p><div style="display:grid;gap:14px">${mtCartao("P\u00f3s-venda (R$)",[["Total",mtArr(M.posvenda),pv,mtReais]],m)}${mtGrade("P\u00f3s-venda m\u00eas a m\u00eas (R$)",[["Total",mtArr(M.posvenda),pv,mtReais],["Bahia",Array(12).fill(0),pvMes.ba,mtReais],["PE · AL · SE",Array(12).fill(0),pvMes.pe,mtReais]])}</div>`}
+function mtCarregarPV(){
+  if(pvMes||pvErr==="carregando")return;pvErr="carregando";
+  let tk=null;try{tk=JSON.parse(localStorage.getItem("sessao")||"{}").token}catch(e){}
+  fetch("https://script.google.com/macros/s/AKfycbz3ktEccWbjrRLM5iPisHLtZz9M8PxG_iJOH7a6voGyBIg-X59NK8YjnDeoZONZRBY/exec",{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({acao:"dados",token:tk}),redirect:"follow"}).then(r=>r.json()).then(j=>{
+    if(!j.ok)throw new Error(j.msg||j.erro);
+    const F=Array.isArray(j.faturamento)?j.faturamento:[];const fim=F.reduce((a,r)=>r[5]>a?r[5]:a,"");
+    const a={ba:Array(12).fill(0),pe:Array(12).fill(0)};
+    const soma=(d,v,uf)=>{d=String(d||"");if(!d.startsWith(MT_ANO))return;a[uf==="BA"?"ba":"pe"][+d.slice(5,7)-1]+=+v||0};
+    F.forEach(r=>soma(r[5],r[6],(String(r[0]).match(/\/([A-Z]{2})$/)||[])[1]));
+    (j.maquinas||[]).forEach(mq=>(mq.posvenda||[]).forEach(x=>{const d=String(x.data||"").slice(0,10);if(fim&&d<=fim)return;soma(d,x.valor,mq.estado)}));
+    pvMes=a;pvErr="";if(view==="metas")render();
+  }).catch(e=>{pvErr="N\u00e3o foi poss\u00edvel ler o faturamento de p\u00f3s-venda ("+(e&&e.message||e)+").";if(view==="metas")render()});
+}
+function vMetasDir(m){
+  const V=mtVendas(),D=mtD(),M=mtM();
+  const real=f=>{const a=Array(12).fill(0);V.filter(f).forEach(x=>a[x.mes]++);return a};
+  const rd=real(x=>!x.el), re=real(x=>x.el);
+  const gerD=mtArr(M.regioes.pe.diesel).map((x,i)=>x+mtArr(M.regioes.ba.diesel)[i]), gerE=mtArr(M.regioes.pe.eletrica).map((x,i)=>x+mtArr(M.regioes.ba.eletrica)[i]);
+  mtCarregarPV();
+  const pv=pvMes?pvMes.ba.map((x,i)=>x+pvMes.pe[i]):null;
+  const reais=n=>n?"R$ "+(n>=1e6?(n/1e6).toFixed(2).replace(".",",")+" mi":Math.round(n/1000)+" mil"):"R$ 0";
+  return `<p class="sub">Metas da diretoria ${MT_ANO} — s\u00f3 a diretoria v\u00ea esta tela. Comparativo com a soma das metas da ger\u00eancia.</p>
+  <div style="display:grid;gap:14px">
+  ${(()=>{const r$=Array(12).fill(0);V.forEach(x=>r$[x.mes]+=x.valor);return mtCartao("M\u00e1quinas · total da empresa",[["Diesel",mtArr(D.diesel),rd,qtd],["El\u00e9tricas",mtArr(D.eletrica),re,qtd],["Total",mtArr(D.diesel).map((x,i)=>x+mtArr(D.eletrica)[i]),rd.map((x,i)=>x+re[i]),qtd],["Faturamento (R$)",mtArr(D.faturamento),r$,mtReais]],m)})()}
+  ${pv?mtCartao("P\u00f3s-venda · pe\u00e7as e servi\u00e7os (R$)",[["Total",mtArr(D.posvenda),pv,reais],["Bahia",null,pvMes.ba,reais],["PE · AL · SE",null,pvMes.pe,reais]].filter(l=>l[1]).concat([]),m):`<section class="card" style="padding:14px 16px"><b>P\u00f3s-venda</b><div class="muted">${pvErr&&pvErr!=="carregando"?esc(pvErr):"Carregando faturamento de p\u00f3s-venda\u2026"}</div></section>`}
+  ${mtGrade("M\u00e1quinas m\u00eas a m\u00eas · diretoria × ger\u00eancia × realizado",[["Meta diretoria",mtArr(D.diesel).map((x,i)=>x+mtArr(D.eletrica)[i]),rd.map((x,i)=>x+re[i]),qtd],["Meta ger\u00eancia",gerD.map((x,i)=>x+gerE[i]),rd.map((x,i)=>x+re[i]),qtd]])}
+  ${pv?mtGrade("P\u00f3s-venda m\u00eas a m\u00eas (R$)",[["Total",mtArr(D.posvenda),pv,reais],["Bahia",Array(12).fill(0),pvMes.ba,reais],["PE · AL · SE",Array(12).fill(0),pvMes.pe,reais]]):""}
+  </div>`;
+}
+function mtLinhaEdit(id,lbl,arr,passo){return `<tr><td><b>${esc(lbl)}</b></td>${mtArr(arr).map((x,i)=>`<td><input type="number" min="0" step="${passo||1}" data-mt="${esc(id)}" data-i="${i}" value="${x}" style="width:${passo>1?84:52}px;padding:4px"></td>`).join("")}<td><button class="chip" data-mtfill="${esc(id)}" title="Repetir janeiro em todos os meses">= Jan</button></td></tr>`}
+function vMetasEdit(){
+  const M=mtM(),D=mtD();const vs=mtVendedoresDe("");
+  const cab=`<thead><tr><th></th>${MT_MESES.map(x=>`<th>${x}</th>`).join("")}<th></th></tr></thead>`;
+  return `<div class="toolbar" style="justify-content:space-between"><h2 style="margin:0">Editar metas ${MT_ANO}</h2><div style="display:flex;gap:8px"><button class="chip" id="mtCancel">Cancelar</button><button class="btn" id="mtSave">Salvar metas</button></div></div>
+  <section class="card" style="margin-bottom:14px"><h3>Ger\u00eancia · m\u00e1quinas e faturamento por regi\u00e3o (por m\u00eas)</h3><div class="tbl"><table>${cab}<tbody>${REGIOES.map(([k,l])=>mtLinhaEdit("reg."+k+".diesel",l+" · diesel",M.regioes[k].diesel)+mtLinhaEdit("reg."+k+".eletrica",l+" · el\u00e9tricas",M.regioes[k].eletrica)+mtLinhaEdit("reg."+k+".faturamento",l+" · faturamento R$",M.regioes[k].faturamento,1000)).join("")}${mtLinhaEdit("ger.posvenda","P\u00f3s-venda R$ (todas as lojas)",M.posvenda,1000)}</tbody></table></div></section>
+  <section class="card" style="margin-bottom:14px"><h3>Ger\u00eancia · metas individuais (m\u00e1quinas por m\u00eas)</h3><div class="tbl"><table><thead><tr><th>Vendedor</th><th>Regi\u00e3o</th>${MT_MESES.map(x=>`<th>${x}</th>`).join("")}<th></th></tr></thead><tbody>${vs.map(s=>`<tr><td><b>${esc(s.nome)}</b></td><td><select data-mtreg="${esc(s.nome)}"><option value="">—</option>${REGIOES.map(([k,l])=>`<option value="${k}" ${s.reg===k?"selected":""}>${l}</option>`).join("")}</select></td>${s.meta.map((x,i)=>`<td><input type="number" min="0" step="1" data-mt="${esc("vend."+s.nome)}" data-i="${i}" value="${x}" style="width:52px;padding:4px"></td>`).join("")}<td><button class="chip" data-mtfill="${esc("vend."+s.nome)}">= Jan</button></td></tr>`).join("")}</tbody></table></div><p class="muted" style="padding:0 16px 12px;margin:0">Vendedor sem meta e sem venda n\u00e3o aparece no painel.</p></section>
+  ${EH_DIR?`<section class="card"><h3>Diretoria · meta realista (s\u00f3 voc\u00ea v\u00ea)</h3><div class="tbl"><table>${cab}<tbody>${mtLinhaEdit("dir.diesel","M\u00e1quinas diesel",D.diesel)}${mtLinhaEdit("dir.eletrica","M\u00e1quinas el\u00e9tricas",D.eletrica)}${mtLinhaEdit("dir.faturamento","Faturamento m\u00e1quinas (R$)",D.faturamento,1000)}${mtLinhaEdit("dir.posvenda","P\u00f3s-venda (R$)",D.posvenda,1000)}</tbody></table></div></section>`:""}`;
+}
+function vMetas(){
+  if(mtf.edit&&EH_DIR)return vMetasEdit();
+  const m=mtMesAtual();
+  const tabs=EH_DIR?`<div class="chips">${[["ger","Metas ger\u00eancia"],["dir","Metas diretoria"]].map(([k,l])=>`<button class="chip" data-mtp="${k}" aria-pressed="${mtf.painel===k}">${l}</button>`).join("")}</div>`:"";
+  const sel=`<select id="mtMes" aria-label="M\u00eas">${MT_MESES.map((x,i)=>`<option value="${i}" ${i===m?"selected":""}>${x}/${MT_ANO.slice(2)}</option>`).join("")}</select>`;
+  return `<div class="toolbar" style="justify-content:space-between"><div><h2 style="margin:0">Metas ${MT_ANO}</h2></div><div style="display:flex;gap:8px;align-items:center">${sel}${EH_DIR?`<button class="btn" id="mtEdit">Editar metas</button>`:""}</div></div>${tabs}
+  ${EH_DIR&&mtf.painel==="dir"?vMetasDir(m):vMetasGer(m)}`;
+}
+function bindMetas(){
+  document.querySelectorAll("[data-mtp]").forEach(b=>b.addEventListener("click",()=>{mtf.painel=b.dataset.mtp;render()}));
+  const ms=$("#mtMes");if(ms)ms.addEventListener("change",()=>{mtf.mes=+ms.value;render()});
+  const me=$("#mtEdit");if(me)me.addEventListener("click",()=>{mtf.edit=true;render()});
+  const mc=$("#mtCancel");if(mc)mc.addEventListener("click",()=>{mtf.edit=false;render()});
+  document.querySelectorAll("[data-mtfill]").forEach(b=>b.addEventListener("click",()=>{const id=b.dataset.mtfill;const ins=[...document.querySelectorAll("input[data-mt]")].filter(i=>i.dataset.mt===id);const v=ins.find(i=>i.dataset.i==="0").value;ins.forEach(i=>i.value=v)}));
+  const sv=$("#mtSave");if(sv)sv.addEventListener("click",async()=>{
+    const M=JSON.parse(JSON.stringify(mtM())),D=JSON.parse(JSON.stringify(mtD()));M.vendedores=M.vendedores||{};
+    document.querySelectorAll("select[data-mtreg]").forEach(s=>{const n=s.dataset.mtreg;M.vendedores[n]=M.vendedores[n]||{mensal:Array(12).fill(0)};M.vendedores[n].reg=s.value});
+    document.querySelectorAll("input[data-mt]").forEach(i=>{const id=i.dataset.mt,k=+i.dataset.i,v=Math.max(0,+i.value||0);
+      if(id.startsWith("reg.")){const[,r,t]=id.split(".");M.regioes[r][t]=mtArr(M.regioes[r][t]);M.regioes[r][t][k]=v}
+      else if(id.startsWith("vend.")){const n=id.slice(5);M.vendedores[n]=M.vendedores[n]||{reg:""};M.vendedores[n].mensal=mtArr(M.vendedores[n].mensal);M.vendedores[n].mensal[k]=v}
+      else if(id==="ger.posvenda"){M.posvenda=mtArr(M.posvenda);M.posvenda[k]=v}
+      else if(id.startsWith("dir.")){const t=id.slice(4);D[t]=mtArr(D[t]);D[t][k]=v}});
+    sv.disabled=true;
+    try{await db.doc("app/metas").set({...M,ano:MT_ANO,atualizado:today});if(EH_DIR)await db.doc("app/metasdir").set({...D,ano:MT_ANO,atualizado:today});metas=M;if(EH_DIR)metasDir=D;mtf.edit=false;render();toast("Metas salvas")}
+    catch(e){sv.disabled=false;toast("N\u00e3o salvou: "+(e&&e.code||e))}
+  });
+}
+
 /* ---------- Acessos dos gerentes ---------- */
 function regDocs(){const r={};Object.entries(pipeDocs).filter(([id,d])=>d.regiao&&!d.bloqueado).sort((a,b)=>String(a[1].liberado||"").localeCompare(String(b[1].liberado||""))).forEach(([id,d])=>{if(!r[d.regiao])r[d.regiao]=id});return r}
 function rebuildPipe(){if(pipeBase===null)return;const rd=regDocs();pipeline=[...pipeBase.filter(o=>!rd[o.regiao]),...Object.values(rd).flatMap(id=>pipeDocs[id].items||[])];render()}
@@ -1978,6 +2100,8 @@ render();
   db.collection("pipe").onSnapshot(qs=>{const o={};qs.docs.forEach(d=>{o[d.id]={...d.data()}});pipeDocs=o;rebuildPipe()},()=>{});
   db.doc("app/config").onSnapshot(s=>{vendedores=s.exists?(s.data().vendedores||[]):[];render()},()=>{});
   db.doc("app/vendas").onSnapshot(s=>{vendas=s.exists?(s.data().items||[]):[];render()},()=>{});
+  db.doc("app/metas").onSnapshot(s=>{metas=s.exists?s.data():null;if(view==="metas")render()},()=>{});
+  db.doc("app/metasdir").onSnapshot(s=>{metasDir=s.exists?s.data():null;if(view==="metas")render()},()=>{});
   db.doc("app/propostas").onSnapshot(s=>{props=s.exists?(s.data().items||[]):[];if(view==="propostas"||view==="pedidos"||view==="aprovacoes")render()},()=>{});
   db.doc("app/propcfg").onSnapshot(s=>{pcfg=s.exists?s.data():{filiais:[],modelos:[],textos:{},padrao:{}};if(view==="propostas"||view==="pedidos")render()},()=>{});
   db.doc("app/pedidos").onSnapshot(s=>{peds=s.exists?(s.data().items||[]):[];if(view==="propostas"||view==="pedidos")render()},()=>{});
