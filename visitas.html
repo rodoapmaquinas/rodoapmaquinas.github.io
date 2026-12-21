@@ -677,7 +677,7 @@ function minhaRota(sem,u){u=u||(S.quem&&S.quem.usuario);return (D.rotas||[]).fin
 function rotaNova(sem){return{id:S.quem.usuario+"|"+sem,usuario:S.quem.usuario,semana:sem,dias:diasDaSemana(sem).map(d=>({data:d,cidade:"",uf:"",lat:null,lng:null,clientes:[]}))}}
 function idsNaRota(){const o={};[semanaDe(0),semanaDe(1)].forEach(s=>{const r=minhaRota(s);if(r)r.dias.forEach(d=>d.clientes.forEach(id=>o[id]=1))});return o}
 let rotaOff=0, rotaVer="", rotaMais={}, rotaSt="";
-const ufsRegiao=()=>{const r=S.quem&&S.quem.regiao;return EH_DIR()||!r?["BA","SE","AL","PE"]:r==="ba"?["BA"]:["PE","AL","SE"]};
+const ufsRegiao=()=>{const r=S.quem&&S.quem.regiao;if(EH_DIR()||!r)return["BA","SE","AL","PE"];const b=r==="ba"?["BA"]:["PE","AL","SE"];(D.carteira||[]).forEach(c=>{const u=String(c.uf||"").toUpperCase();if(["BA","SE","AL","PE"].includes(u)&&!b.includes(u))b.push(u)});return b};
 function pontua(c,lv,data){
   let s=0;const why=[];
   if(lv&&lv.retorno&&lv.retorno<=data){s+=100;why.push("retorno marcado")}
