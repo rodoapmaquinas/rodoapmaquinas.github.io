@@ -447,7 +447,7 @@ function sair(){ (async()=>{ const p=(await IDB.all("blobs")).length+(await IDB.
 
 /* ---------- ponte com o app ---------- */
 window.claude={ use: async n=>({db:DB_SHIM, assets:ASSETS_SHIM, user:USER_SHIM, downloads:DOWNLOADS_SHIM})[n]||null };
-const APP_VERSAO="2026-12-21a";
+const APP_VERSAO="2026-12-21b";
 /* ---------- endereço antigo: aviso de mudança ---------- */
 (function(){ if(location.hostname!=="pedroinojosa5.github.io") return;
   const NOVO="https://rodoapmaquinas.github.io/";
@@ -1789,17 +1789,18 @@ function viewAnalise(main){
   const fimFT=FT.reduce((a,r)=>r[5]>a?r[5]:a,"");
   // máquinas por cliente (app)
   // mesmo cliente com nome diferente no app e no Krypto
-  const ALIAS={"AESTERRAPLANAGEM":"AESTERRAPLENAGEM","COMERCIODEMATDECONSTRUCAOSAOFRANCISCO":"COMERCIODEMATERIAISDECONSTRUCAOSAOFRANCISCO","CONSULTMINA":"CONSULTMINAENGMINERACAOEMEIOAMBIENTE","SCAVE":"SCAVESERVICOSDEENGENHARIAELOCACAO","VALDEMIRHENZ":"VALDEMIRJOSEHENZ"};
+  const ALIAS={"AESTERRAPLANAGEM":"AESTERRAPLENAGEM","COMERCIODEMATDECONSTRUCAOSAOFRANCISCO":"COMERCIODEMATERIAISDECONSTRUCAOSAOFRANCISCO","CONSULTMINA":"CONSULTMINAENGMINERACAOEMEIOAMBIENTE","SCAVE":"SCAVESERVICOSDEENGENHARIAELOCACAO","VALDEMIRHENZ":"VALDEMIRJOSEHENZ","NOVATECCONTRUCOESEEMPREENDIMENTOS":"AGCCONSTRUCOESEMPREENDIMENTOS","NOVATECCONSTRUCOESEEMPREENDIMENTOS":"AGCCONSTRUCOESEMPREENDIMENTOS"}; // Novatec fatura as peças das máquinas da AGC
   const chaveCli=t=>{ const k=nrm(t); return ALIAS[k]||k; };
   const maqsCli={}; for(const m of maquinas.filter(m=>m.cliente&&m.situacao!=="estoque")){ const k=chaveCli(m.cliente); (maqsCli[k]=maqsCli[k]||[]).push(m); }
   const C={};
   const pega=(k,nome,uf,loja)=>C[k]||(C[k]={k,nome,uf,loja,vend:"",maqs:maqsCli[k]||[],todas:[],lojas:{}});
   // 1) histórico do Krypto (Contas a Receber) — uma linha por venda
   const lojaApp=u=>u==="Jaboatão/PE"?"Jaboatão dos Guararapes/PE":u;
-  for(const r0 of FT){ const r=[lojaApp(r0[0]),...r0.slice(1)]; const k=nrm(r[2]); const c=pega(k,r[2],ufDe(r[0]),r[0]); c.todas.push({data:r[5],valor:+r[6]||0,tipo:r[7]||"",loja:r[0],numero:r[3]}); c.lojas[r[0]]=(c.lojas[r[0]]||0)+(+r[6]||0); }
+  for(const r0 of FT){ const r=[lojaApp(r0[0]),...r0.slice(1)]; const k=chaveCli(r[2]); const c=pega(k,r[2],ufDe(r[0]),r[0]); c.todas.push({data:r[5],valor:+r[6]||0,tipo:r[7]||"",loja:r[0],numero:r[3]}); c.lojas[r[0]]=(c.lojas[r[0]]||0)+(+r[6]||0); }
   // 2) NFs lançadas no app (só as posteriores ao histórico, para não contar duas vezes)
   for(const [k,ms] of Object.entries(maqsCli)) for(const m of ms){ const c=pega(k,m.cliente,m.estado||"X",m.loja||""); if(!c.vend&&m.vendedor) c.vend=m.vendedor;
     for(const x of (m.posvenda||[])){ const d=String(x.data||"").slice(0,10); if(fimFT&&d<=fimFT) continue; c.todas.push({...x,valor:+x.valor||0,data:d,loja:m.loja||"",vin:m.vin}); } }
+  for(const c of Object.values(C)) if(c.maqs[0]&&chaveCli(c.nome)!==nrm(c.nome)) c.nome=c.maqs[0].cliente;
   for(const c of Object.values(C)){ const L=Object.entries(c.lojas).sort((a,b)=>b[1]-a[1]); if(L.length){ c.loja=L[0][0]; c.uf=ufDe(c.loja)||c.uf; } if(!c.loja&&c.maqs[0]) c.loja=c.maqs[0].loja||""; }
   const lojas=[...new Set(Object.values(C).map(c=>c.loja).filter(Boolean))].sort();
   const vends=[...new Set(Object.values(C).map(c=>c.vend||"Não informado"))].sort();
