@@ -884,10 +884,11 @@ let metas=null, metasDir=null, pvMes=null, pvErr="";
 const MT_ANO="2027";
 const MT_MESES=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
 const mtf={painel:"ger",mes:null,edit:false};
-const MT_EL=i=>i%2===0?["FL 936-E",850000]:["FL 960-E",1250000]; // um mês 936-E, no outro 960-E
+const MT_EL=i=>i%2===0?["FL 960-E",1250000]:["FL 936-E",850000]; // um mês 960-E, no outro 936-E (como na DRE projetada)
 const mtRegPadrao=n=>({diesel:Array(12).fill(n),eletrica:Array(12).fill(1),eletricaModelo:MT_MESES.map((_,i)=>MT_EL(i)[0]),faturamento:MT_MESES.map((_,i)=>n*495000+MT_EL(i)[1])});
 const mtPadrao=()=>({ano:MT_ANO,regioes:{pe:mtRegPadrao(7),ba:mtRegPadrao(5)},posvenda:[...Array(6).fill(200000),...Array(6).fill(250000)],vendedores:{}});
-const mtDirPadrao=()=>{const g=mtPadrao();return {ano:MT_ANO,diesel:Array(12).fill(12),eletrica:Array(12).fill(2),faturamento:g.regioes.pe.faturamento.map((x,i)=>x+g.regioes.ba.faturamento[i]),posvenda:g.posvenda.slice()}};
+// diretoria 2027: 7 diesel/mês (ticket R$ 495 mil) + 12 FL 960-E no ano (1/mês, R$ 1,25 mi) + 6 FL 936-E no ano (meses alternados, R$ 850 mil); pós-venda R$ 150 mil (1º sem) e R$ 200 mil (2º sem)
+const mtDirPadrao=()=>({ano:MT_ANO,diesel:Array(12).fill(7),eletrica:MT_MESES.map((_,i)=>i%2===1?2:1),eletricaModelo:MT_MESES.map((_,i)=>i%2===1?"FL 960-E + FL 936-E":"FL 960-E"),faturamento:MT_MESES.map((_,i)=>7*495000+1250000+(i%2===1?850000:0)),posvenda:[...Array(6).fill(150000),...Array(6).fill(200000)]});
 const mtM=()=>metas&&metas.regioes?metas:mtPadrao();
 const mtD=()=>metasDir&&metasDir.diesel?metasDir:mtDirPadrao();
 const mtArr=a=>Array.from({length:12},(_,i)=>+((a||[])[i])||0);
@@ -959,6 +960,7 @@ function vMetasDir(m){
   ${(()=>{const r$=Array(12).fill(0);V.forEach(x=>r$[x.mes]+=x.valor);return mtCartao("M\u00e1quinas · total da empresa",[["Diesel",mtArr(D.diesel),rd,qtd],["El\u00e9tricas",mtArr(D.eletrica),re,qtd],["Total",mtArr(D.diesel).map((x,i)=>x+mtArr(D.eletrica)[i]),rd.map((x,i)=>x+re[i]),qtd],["Faturamento (R$)",mtArr(D.faturamento),r$,mtReais]],m)})()}
   ${pv?mtCartao("P\u00f3s-venda · pe\u00e7as e servi\u00e7os (R$)",[["Total",mtArr(D.posvenda),pv,reais],["Bahia",null,pvMes.ba,reais],["PE · AL · SE",null,pvMes.pe,reais]].filter(l=>l[1]).concat([]),m):`<section class="card" style="padding:14px 16px"><b>P\u00f3s-venda</b><div class="muted">${pvErr&&pvErr!=="carregando"?esc(pvErr):"Carregando faturamento de p\u00f3s-venda\u2026"}</div></section>`}
   ${mtGrade("M\u00e1quinas m\u00eas a m\u00eas · diretoria × ger\u00eancia × realizado",[["Meta diretoria",mtArr(D.diesel).map((x,i)=>x+mtArr(D.eletrica)[i]),rd.map((x,i)=>x+re[i]),qtd],["Meta ger\u00eancia",gerD.map((x,i)=>x+gerE[i]),rd.map((x,i)=>x+re[i]),qtd]])}
+  ${D.eletricaModelo?`<p class="muted" style="margin:0">El\u00e9tricas da meta: ${D.eletricaModelo.map((x,i)=>MT_MESES[i]+" "+esc(x)).join(" · ")}</p>`:""}
   ${pv?mtGrade("P\u00f3s-venda m\u00eas a m\u00eas (R$)",[["Total",mtArr(D.posvenda),pv,reais],["Bahia",Array(12).fill(0),pvMes.ba,reais],["PE · AL · SE",Array(12).fill(0),pvMes.pe,reais]]):""}
   </div>`;
 }
