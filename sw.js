@@ -1,5 +1,5 @@
 // Service worker: guarda o app para abrir sem internet. Dados e fotos ficam no IndexedDB (shim.js).
-const CACHE="lovol-app-v79";
+const CACHE="lovol-app-v80";
 const ARQS=["./","./index.html","./manifest.json","./icon-192.png","./icon-512.png","./icon-maskable.png","./apple-touch-icon.png","./logo-rodoap.png","./logo-lovol.png"];
 self.addEventListener("install",e=>{ e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ARQS)).then(()=>self.skipWaiting())); });
 self.addEventListener("activate",e=>{ e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())); });
