@@ -640,7 +640,13 @@ async function montarMapa(){
   else map.setView([-10.5,-38.8],6);
   ajusta();
   {const uRota=mapaF.vend&&mapaF.vend!=="-"?mapaF.vend:S.quem.usuario;const rr=minhaRota(semanaDe(0),uRota)||minhaRota(semanaDe(1),uRota);
-   if(rr&&rr.trajeto&&rr.trajeto.geom&&rr.trajeto.geom.length>1){L.polyline(rr.trajeto.geom,{color:"#1f2326",weight:7,opacity:.35,interactive:false}).addTo(map);L.polyline(rr.trajeto.geom,{color:"#ffc102",weight:4,opacity:.95,interactive:false}).addTo(map)}}
+   if(rr&&rr.trajeto&&rr.trajeto.geom&&rr.trajeto.geom.length>1){L.polyline(rr.trajeto.geom,{color:"#1f2326",weight:7,opacity:.35,interactive:false}).addTo(map);L.polyline(rr.trajeto.geom,{color:"#ffc102",weight:4,opacity:.95,interactive:false}).addTo(map)}
+   else if(rr){// rota sem caminho traçado (cidades postas à mão): liga as cidades em linha tracejada
+     const par=(rr.trajeto&&rr.trajeto.paradas||[]).filter(x=>x.lat);
+     const ls=(par.length>1?par:rr.dias.flatMap(d=>cidsDia(d)).filter(x=>x.lat)).map(x=>[+x.lat,+x.lng]).filter((x,i,a)=>!i||x[0]!==a[i-1][0]||x[1]!==a[i-1][1]);
+     if(ls.length>1){L.polyline(ls,{color:"#1f2326",weight:6,opacity:.3,interactive:false}).addTo(map);L.polyline(ls,{color:"#ffc102",weight:4,opacity:.95,dashArray:"8 8",interactive:false}).addTo(map)}
+     ls.forEach(x=>L.circleMarker(x,{radius:6,color:"#1f2326",weight:2,fillColor:"#ffc102",fillOpacity:1,interactive:false}).addTo(map))
+     if(rr.usuario===S.quem.usuario&&(rr.trajeto&&rr.trajeto.paradas||[]).length&&!(rr.trajeto.geom||[]).length)tracarCaminho(rr.semana)}}
   if(meuPonto)L.circleMarker([meuPonto.lat,meuPonto.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1a73e8",fillOpacity:1}).addTo(map).bindPopup("Você está aqui");
   // regiões com mais clientes
   const g={};pts.forEach(o=>{const k=(o.c.uf||"")+"|"+norm(o.c.cidade);const s=g[k]=g[k]||{n:0,a:0,nunca:0,la:0,ln:0,nome:o.c.cidade,uf:o.c.uf};s.n++;if(ehProsp(o.c)&&String(o.c.prioridade).toUpperCase()==="A")s.a++;if(!uv[o.c.id])s.nunca++;s.la+=o.p.lat;s.ln+=o.p.lng});
@@ -773,6 +779,14 @@ function projRota(geom,p){
     if(d<best){best=d;al=acc+t*seg}acc+=seg}
   return{off:best,along:al};
 }
+// traça o caminho pela estrada (só o desenho do mapa), sem mexer nos clientes dos dias
+let tracando=0;
+async function tracarCaminho(sem){const id=++tracando;await new Promise(z=>setTimeout(z,1500));if(id!==tracando)return;
+  const r0=minhaRota(sem),t=r0&&r0.trajeto;if(!t||!(t.paradas||[]).length)return;
+  let pts=pontosTrajeto(t);if(pts.length<2)return;
+  const g=await rotaGeom(pts);if(id!==tracando)return;
+  const r=copiaRota(minhaRota(sem));if(!r||!r.trajeto)return;r.trajeto.geom=g.geom;r.trajeto.estrada=g.estrada;
+  guardarRotaLocal(r);agendarRota();if(nav.v==="mapa")render()}
 function pontosTrajeto(t){const b=D.bases&&D.bases[S.quem.usuario];const par=(t.paradas||[]);
   return [...(t.daBase!==false&&b?[{lat:b.lat,lng:b.lng,base:1}]:[]),...par,...(t.volta!==false&&b&&par.length?[{lat:b.lat,lng:b.lng,base:1}]:[])]}
 function urlTrajeto(t){const pts=pontosTrajeto(t);if(!pts.length)return"";return "https://www.google.com/maps/dir/"+pts.map(p=>p.base?(+p.lat).toFixed(5)+","+(+p.lng).toFixed(5):encodeURIComponent(p.cidade+" "+p.uf)).join("/")}
@@ -867,7 +881,8 @@ function bindMapaRota(on){
     if(VIAG&&sem===semanaDe(0)&&r0&&r0.trajeto&&r0.trajeto.km){const m=prompt("Mudança de rota com a viagem em andamento. Qual o motivo? (ex.: negociação urgente com cliente X em Y)");
       if(!m||!m.trim()){toast("Para mudar a rota, diga o motivo.",3500);return}
       mudarRota(sem,r=>{fn(r);r.mudancas=(r.mudancas||[]).concat([{em:new Date().toISOString(),motivo:m.trim().slice(0,200),antes:(r0.trajeto.paradas||[]).map(p=>p.cidade).join(" → ")}])})}
-    else mudarRota(sem,fn)};
+    else mudarRota(sem,fn);
+    tracarCaminho(sem)};
   on("#rtAdd","change",e=>{const v=e.target.value.trim();e.target.value="";if(!v)return;const k=acharMun(v);
     if(!k){toast("Não achei essa cidade. Digite o nome e escolha na lista que aparece.",3500);return}const mu=MUN[k];
     {const rr=minhaRota(tSem()),pp=rr&&rr.trajeto&&rr.trajeto.paradas||[],ul=pp[pp.length-1];if(ul&&ul.uf===k.slice(0,2)&&norm(ul.cidade)===k.slice(3))return}
