@@ -646,7 +646,18 @@ async function montarMapa(){
      const ls=(par.length>1?par:rr.dias.flatMap(d=>cidsDia(d)).filter(x=>x.lat)).map(x=>[+x.lat,+x.lng]).filter((x,i,a)=>!i||x[0]!==a[i-1][0]||x[1]!==a[i-1][1]);
      if(ls.length>1){L.polyline(ls,{color:"#1f2326",weight:6,opacity:.3,interactive:false}).addTo(map);L.polyline(ls,{color:"#ffc102",weight:4,opacity:.95,dashArray:"8 8",interactive:false}).addTo(map)}
      ls.forEach(x=>L.circleMarker(x,{radius:6,color:"#1f2326",weight:2,fillColor:"#ffc102",fillOpacity:1,interactive:false}).addTo(map))
-     if(rr.usuario===S.quem.usuario&&(rr.trajeto&&rr.trajeto.paradas||[]).length&&!(rr.trajeto.geom||[]).length)tracarCaminho(rr.semana)}}
+     if(rr.usuario===S.quem.usuario&&(rr.trajeto&&rr.trajeto.paradas||[]).length&&!(rr.trajeto.geom||[]).length)tracarCaminho(rr.semana)}
+   // rota realizada: visitas da semana em ordem de check-in, numeradas 1, 2, 3…
+   {const ini=new Date(semanaDe(0)+"T00:00:00"),fim=new Date(ini.getTime()+7*864e5),cmap=Object.fromEntries(D.carteira.map(c=>[c.id,c]));
+    const vs=D.visitas.filter(v=>v.usuario===uRota&&v.checkin&&new Date(v.checkin)>=ini&&new Date(v.checkin)<fim).sort((x,y)=>String(x.checkin).localeCompare(String(y.checkin)))
+      .map(v=>{const c=cmap[v.clienteId];const p=v.gps&&v.gps.lat?{lat:+v.gps.lat,lng:+v.gps.lng}:(c&&posCli(c));return p?{v,p}:null}).filter(Boolean);
+    if(vs.length>1)L.polyline(vs.map(o=>[o.p.lat,o.p.lng]),{color:"#1a73e8",weight:3,opacity:.85,interactive:false}).addTo(map);
+    const DS=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
+    vs.forEach((o,i)=>{const d=new Date(o.v.checkin);
+      L.marker([o.p.lat,o.p.lng],{zIndexOffset:1000,icon:L.divIcon({className:"",iconSize:[26,26],iconAnchor:[13,13],html:`<div style="width:26px;height:26px;border-radius:50%;background:#1a73e8;color:#fff;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);font:700 13px/22px system-ui;text-align:center">${i+1}</div>`})})
+       .addTo(map).bindPopup(`<b>${i+1}ª visita</b> · ${DS[d.getDay()]} ${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")} às ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}<br>${esc(o.v.clienteNome||"")}<br><span style="color:#666">${esc(o.v.cidade||"")}</span>`)});
+    if(vs.length&&!mapaVista)map.fitBounds(L.latLngBounds(vs.map(o=>[o.p.lat,o.p.lng])).pad(.25),{maxZoom:11});
+    if(vs.length){const lg=L.control({position:"bottomleft"});lg.onAdd=()=>{const e=L.DomUtil.create("div");e.style.cssText="background:#fff;padding:5px 8px;border-radius:8px;font:12px system-ui;box-shadow:0 1px 4px rgba(0,0,0,.3)";e.innerHTML=`<span style="color:#1a73e8;font-weight:700">● 1, 2, 3…</span> realizada (${vs.length}) &nbsp;<span style="color:#d9a400;font-weight:700">━</span> planejada`;return e};lg.addTo(map)}}}
   if(meuPonto)L.circleMarker([meuPonto.lat,meuPonto.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1a73e8",fillOpacity:1}).addTo(map).bindPopup("Você está aqui");
   // regiões com mais clientes
   const g={};pts.forEach(o=>{const k=(o.c.uf||"")+"|"+norm(o.c.cidade);const s=g[k]=g[k]||{n:0,a:0,nunca:0,la:0,ln:0,nome:o.c.cidade,uf:o.c.uf};s.n++;if(ehProsp(o.c)&&String(o.c.prioridade).toUpperCase()==="A")s.a++;if(!uv[o.c.id])s.nunca++;s.la+=o.p.lat;s.ln+=o.p.lng});
