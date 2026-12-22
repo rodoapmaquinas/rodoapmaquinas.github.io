@@ -665,7 +665,7 @@ function popupCli(c,uvis){
   ${uvis&&uvis.temperatura?"<br>Última visita: "+esc(uvis.temperatura)+" · "+esc(uvis.proximo||""):""}
   ${VE_EQUIPE()?"<br>Vendedor: "+esc(c.vendedor?nomeVend(c.vendedor):"livre"):""}
   <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn" style="padding:6px 10px" onclick="__go({v:'cliente',id:'${esc(c.id)}'})">Ver</button><a class="btn" style="padding:6px 10px;text-decoration:none" target="_blank" rel="noopener" href="${esc(navUrl(c))}">Ir até lá ▸</a></div>
-  ${dias.length?`<div style="margin-top:6px;font-size:12px;color:#66707a">Pôr na rota:</div><div style="display:flex;gap:4px;flex-wrap:wrap">${dias.map(o=>`<button class="chip" style="padding:4px 8px;font-size:12px" onclick="__addRota('${esc(c.id)}','${r.semana}',${o.i})">${NOME_DIA[o.i]} · ${esc(o.x.cidade)}</button>`).join("")}</div>`:""}</div>`;
+  ${dias.length?`<div style="margin-top:6px;font-size:12px;color:#66707a">Pôr na rota:</div><div style="display:flex;gap:4px;flex-wrap:wrap">${dias.map(o=>`<button class="chip" style="padding:4px 8px;font-size:12px" onclick="__addRota('${esc(c.id)}','${r.semana}',${o.i})">${NOME_DIA[o.i]} · ${esc(nomeDia(o.x))}</button>`).join("")}</div>`:""}</div>`;
 }
 
 /* rota da semana */
@@ -677,6 +677,16 @@ function minhaRota(sem,u){u=u||(S.quem&&S.quem.usuario);return (D.rotas||[]).fin
 function rotaNova(sem){return{id:S.quem.usuario+"|"+sem,usuario:S.quem.usuario,semana:sem,dias:diasDaSemana(sem).map(d=>({data:d,cidade:"",uf:"",lat:null,lng:null,clientes:[]}))}}
 function idsNaRota(){const o={};[semanaDe(0),semanaDe(1)].forEach(s=>{const r=minhaRota(s);if(r)r.dias.forEach(d=>d.clientes.forEach(id=>o[id]=1))});return o}
 let rotaOff=0, rotaVer="", rotaMais={}, rotaSt="";
+// acha o município digitado: aceita "Cidade/UF", "Cidade - UF", "Cidade UF" ou só o nome (e o começo do nome, se só houver um)
+function acharMun(v){v=String(v||"").trim();if(!v||!MUN)return null;
+  const m=v.match(/^(.*?)[\s\/,\-]+([A-Za-z]{2})$/);if(m){const k=m[2].toUpperCase()+"|"+norm(m[1]);if(MUN[k])return k}
+  const ufs=ufsRegiao(),n=norm(v);let ks=Object.keys(MUN).filter(x=>ufs.includes(x.slice(0,2))&&x.slice(3)===n);
+  if(!ks.length)ks=Object.keys(MUN).filter(x=>["BA","SE","AL","PE"].includes(x.slice(0,2))&&x.slice(3)===n);
+  if(!ks.length){const ps=Object.keys(MUN).filter(x=>ufs.includes(x.slice(0,2))&&x.slice(3).startsWith(n));if(ps.length===1)ks=ps}
+  return ks[0]||null}
+// cidades do dia: a principal + as que o vendedor acrescentou (cidade vizinha no mesmo dia)
+const cidsDia=d=>[d.cidade?{cidade:d.cidade,uf:d.uf,lat:d.lat,lng:d.lng}:null,...(d.extras||[])].filter(Boolean);
+const nomeDia=(d,uf)=>cidsDia(d).map(c=>c.cidade+(uf?"/"+c.uf:"")).join(" + ");
 const ufsRegiao=()=>{const r=S.quem&&S.quem.regiao;if(EH_DIR()||!r)return["BA","SE","AL","PE"];const b=r==="ba"?["BA"]:["PE","AL","SE"];(D.carteira||[]).forEach(c=>{const u=String(c.uf||"").toUpperCase();if(["BA","SE","AL","PE"].includes(u)&&!b.includes(u))b.push(u)});return b};
 function pontua(c,lv,data){
   let s=0;const why=[];
@@ -691,9 +701,9 @@ function pontua(c,lv,data){
   return{s,why};
 }
 function sugestoes(dia,ex){
-  if(!dia.lat)return[];
-  const uv=ultVis(),c0={lat:dia.lat,lng:dia.lng};
-  const calc=raio=>D.carteira.filter(c=>!ex[c.id]).map(c=>{const p=posCli(c);if(!p)return null;const km=distKm(c0,p)*FATOR_ESTRADA;if(km>raio)return null;
+  const cs=cidsDia(dia).filter(c=>c.lat);if(!cs.length)return[];
+  const uv=ultVis();
+  const calc=raio=>D.carteira.filter(c=>!ex[c.id]).map(c=>{const p=posCli(c);if(!p)return null;const km=Math.min(...cs.map(c0=>distKm(c0,p)))*FATOR_ESTRADA;if(km>raio)return null;
     const o=pontua(c,uv[c.id],dia.data);o.s-=km*.5;return{c,km,s:o.s,why:o.why}}).filter(Boolean).sort((a,b)=>b.s-a.s);
   let l=calc(RAIO_KM);if(l.length<META_DIA)l=calc(RAIO_KM*2);return l;
 }
@@ -734,10 +744,12 @@ function vRota(){
     const uv=ultVis(),feito=id=>D.visitas.some(v=>v.clienteId===id&&v.usuario===r.usuario&&String(v.checkin).slice(0,10)>=d.data&&String(v.checkin).slice(0,10)<=dias[4]);
     const url=urlRotaDia(d);
     return `<div class="card" style="${d.data===hoje?"border:2px solid var(--brand)":""}"><div class="vis"><div class="h"><h3 style="margin:0">${NOME_DIA[i]} ${dataBR(d.data).slice(0,5)}${d.data===hoje?" · hoje":""}</h3><span class="tag">${sel.length} de ${META_DIA}</span></div>${d.seq&&sel.length?`<div class="sub">na ordem do caminho</div>`:""}</div>
-    ${outro?`<p><b>${esc(d.cidade?d.cidade+"/"+d.uf:"—")}</b></p>`:`<div class="row" style="margin:8px 0"><input list="dlMun" data-rcid="${i}" placeholder="Cidade onde vai estar" value="${d.cidade?esc(d.cidade+"/"+d.uf):""}">${i>0&&r.dias[i-1].cidade&&!d.cidade?`<button class="btn" data-rigual="${i}" style="flex:0 0 auto">= ${NOME_DIA[i-1]}</button>`:""}</div>`}
+    ${outro?`<p><b>${esc(d.cidade?nomeDia(d,true):"—")}</b></p>`:`<div class="row" style="margin:8px 0"><input list="dlMun" data-rcid="${i}" placeholder="Cidade onde vai estar" value="${d.cidade?esc(d.cidade+"/"+d.uf):""}">${i>0&&r.dias[i-1].cidade&&!d.cidade?`<button class="btn" data-rigual="${i}" style="flex:0 0 auto">= ${NOME_DIA[i-1]}</button>`:""}</div>
+      ${(d.extras||[]).length?`<div class="chips" style="margin:0 0 6px">${d.extras.map((x,j)=>`<span class="chip" style="display:inline-flex;gap:6px;align-items:center">+ ${esc(x.cidade)}/${esc(x.uf)} <button class="back" style="padding:0 2px;margin:0" data-rxdel="${i}|${j}" aria-label="Tirar ${esc(x.cidade)} deste dia">✕</button></span>`).join("")}</div>`:""}
+      ${d.cidade?`<input list="dlMun" data-rxadd="${i}" placeholder="+ Outra cidade neste dia" style="margin:0 0 4px">`:""}`}
     ${sel.length?`<div class="list">${sel.map(c=>`<div class="it"><span style="width:12px;height:12px;border-radius:50%;background:${corCli(c)};flex:0 0 12px"></span><div class="m" data-cli="${c.id}"><b>${feito(c.id)?"✓ ":""}${esc(c.nome)}</b><div class="s">${esc([c.cidade,c.uf].filter(Boolean).join("/"))}${c.segmento?" · "+esc(c.segmento):""}</div></div>${outro?"":`<button class="btn" style="padding:4px 10px" data-rtira="${i}|${c.id}" aria-label="Tirar da rota">✕</button>`}</div>`).join("")}</div>`:""}
     ${url?`<a class="btn ${d.data===hoje?"pri":""}" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(url)}" target="_blank" rel="noopener">🧭 Abrir rota do dia no Google Maps</a>`:""}
-    ${sug.length?`<p class="sub" style="margin:12px 0 4px"><b>Sugestões perto de ${esc(d.cidade)}</b> · toque em + para pôr na rota</p><div class="list">${sug.map(o=>`<div class="it"><span style="width:12px;height:12px;border-radius:50%;background:${corCli(o.c)};flex:0 0 12px"></span><div class="m" data-cli="${o.c.id}"><b>${esc(o.c.nome)}</b><div class="s">${Math.round(o.km)} km · ${esc(o.why.join(" · "))}</div></div><button class="btn pri" style="padding:4px 12px" data-radd="${i}|${o.c.id}" aria-label="Pôr na rota">+</button></div>`).join("")}</div>${rotaMais[i]?"":`<button class="back" data-rmais="${i}" style="margin-top:6px">Ver mais sugestões</button>`}`:(d.lat&&!outro?`<p class="sub">Sem mais clientes da sua carteira perto de ${esc(d.cidade)}.</p>`:"")}
+    ${sug.length?`<p class="sub" style="margin:12px 0 4px"><b>Sugestões perto de ${esc(nomeDia(d))}</b> · toque em + para pôr na rota</p><div class="list">${sug.map(o=>`<div class="it"><span style="width:12px;height:12px;border-radius:50%;background:${corCli(o.c)};flex:0 0 12px"></span><div class="m" data-cli="${o.c.id}"><b>${esc(o.c.nome)}</b><div class="s">${Math.round(o.km)} km · ${esc(o.why.join(" · "))}</div></div><button class="btn pri" style="padding:4px 12px" data-radd="${i}|${o.c.id}" aria-label="Pôr na rota">+</button></div>`).join("")}</div>${rotaMais[i]?"":`<button class="back" data-rmais="${i}" style="margin-top:6px">Ver mais sugestões</button>`}`:(d.lat&&!outro?`<p class="sub">Sem mais clientes da sua carteira perto de ${esc(nomeDia(d))}.</p>`:"")}
     ${!outro&&d.cidade?`<button class="back" data-rlimpa="${i}" style="margin-top:8px;color:var(--muted)">Limpar este dia</button>`:""}</div>`}).join("")+(VE_EQUIPE()?resumoRotasEquipe(sem):"");
 }
 /* trajeto da semana: o vendedor diz as cidades, o app traça o caminho e escolhe quem está nele */
@@ -804,7 +816,7 @@ function cardTrajeto(r){
 }
 function resumoRotasEquipe(sem){
   const vs=S.vend||[];if(!vs.length)return"";
-  return `<div class="card"><h3>Rotas da equipe nesta semana</h3><table><tr><th>Vendedor</th>${NOME_DIA.map(n=>`<th>${n}</th>`).join("")}</tr>${vs.map(v=>{const r=minhaRota(sem,v.usuario);return `<tr><td><a href="#" data-rver="${v.usuario}">${esc(v.nome)}</a>${r&&(r.mudancas||[]).length?` <span class="tag" style="background:var(--warn-soft);color:var(--warn)">mudou ${r.mudancas.length}x</span>`:""}</td>${[0,1,2,3,4].map(i=>{const d=r&&r.dias[i];return `<td style="font-size:12px">${d&&d.cidade?esc(d.cidade)+(d.clientes.length?` <b>(${d.clientes.length})</b>`:""):"<span class='muted'>—</span>"}</td>`}).join("")}</tr>`}).join("")}</table></div>`;
+  return `<div class="card"><h3>Rotas da equipe nesta semana</h3><table><tr><th>Vendedor</th>${NOME_DIA.map(n=>`<th>${n}</th>`).join("")}</tr>${vs.map(v=>{const r=minhaRota(sem,v.usuario);return `<tr><td><a href="#" data-rver="${v.usuario}">${esc(v.nome)}</a>${r&&(r.mudancas||[]).length?` <span class="tag" style="background:var(--warn-soft);color:var(--warn)">mudou ${r.mudancas.length}x</span>`:""}</td>${[0,1,2,3,4].map(i=>{const d=r&&r.dias[i];return `<td style="font-size:12px">${d&&d.cidade?esc(nomeDia(d))+(d.clientes.length?` <b>(${d.clientes.length})</b>`:""):"<span class='muted'>—</span>"}</td>`}).join("")}</tr>`}).join("")}</table></div>`;
 }
 function cardRotaHoje(){
   if(!S.quem||EH_DIR())return"";
@@ -815,8 +827,9 @@ function cardRotaHoje(){
   const d=r.dias.find(x=>x.data===hoje);if(!d||!d.cidade)return `<div class="card"><h3>🗓 Rota da semana</h3><p class="sub" style="margin:0 0 8px">Nada marcado para hoje.</p><button class="btn" data-go="rota">Ver rota</button></div>`;
   const sel=d.clientes.map(cliDe).filter(Boolean),fez=id=>D.visitas.some(v=>v.clienteId===id&&v.usuario===S.quem.usuario&&String(v.checkin).slice(0,10)===hoje);
   const url=urlRotaDia(d);
-  return `<div class="card" style="border-left:5px solid var(--brand)"><h3>🗓 Hoje: ${esc(d.cidade)}/${esc(d.uf)}</h3>
+  return `<div class="card" style="border-left:5px solid var(--brand)"><h3>🗓 Hoje: ${esc(nomeDia(d,true))}</h3>
   ${sel.length?`<div class="list">${sel.map(c=>`<div class="it" data-visitar="${c.id}"><div class="m"><b>${fez(c.id)?"✓ ":""}${esc(c.nome)}</b><div class="s">${fez(c.id)?"visitado hoje":"toque para registrar a visita"}</div></div></div>`).join("")}</div>`:`<p class="sub">Nenhum cliente escolhido ainda.</p>`}
+  <input list="dlMunHj" data-rxhoje="1" placeholder="+ Estou em outra cidade hoje" style="margin-top:8px"><datalist id="dlMunHj">${MUN?Object.keys(MUN).filter(k=>ufsRegiao().includes(k.slice(0,2))).map(k=>`<option value="${esc(MUN[k][2])}/${k.slice(0,2)}">`).join(""):""}</datalist>
   <div class="row" style="margin-top:8px">${url?`<a class="btn pri" style="text-align:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener">🧭 Abrir no Maps</a>`:""}<button class="btn" data-go="rota">Ver semana</button></div></div>`;
 }
 function bindMapaRota(on){
@@ -827,13 +840,23 @@ function bindMapaRota(on){
   on("#rvend","change",e=>{rotaVer=e.target.value;render()});
   on("[data-rver]","click",e=>{e.preventDefault();rotaVer=e.currentTarget.dataset.rver;window.scrollTo(0,0);render()});
   on("[data-rcid]","change",e=>{const i=+e.target.dataset.rcid,v=e.target.value.trim(),sem=semanaDe(rotaOff);
-    if(!v){mudarRota(sem,r=>Object.assign(r.dias[i],{cidade:"",uf:"",lat:null,lng:null,clientes:[]}));return}
-    const m=v.match(/^(.*)\/\s*([A-Za-z]{2})$/);let k=m?m[2].toUpperCase()+"|"+norm(m[1]):null;
-    if(!k||!MUN[k]){const ks=Object.keys(MUN).filter(x=>ufsRegiao().includes(x.slice(0,2))&&x.slice(3)===norm(v));k=ks[0]||null}
-    if(!k||!MUN[k]){toast("Escolha a cidade na lista que aparece.",3500);return}
+    if(!v){mudarRota(sem,r=>Object.assign(r.dias[i],{cidade:"",uf:"",lat:null,lng:null,clientes:[],extras:[]}));return}
+    const k=acharMun(v);
+    if(!k){toast("Não achei essa cidade. Digite o nome e escolha na lista que aparece.",3500);return}
     const mu=MUN[k];
     mudarRota(sem,r=>{const d=r.dias[i];const nova=d.uf!==k.slice(0,2)||norm(d.cidade)!==k.slice(3);Object.assign(d,{cidade:mu[2],uf:k.slice(0,2),lat:mu[0],lng:mu[1]});
       if(nova){d.seq=false;d.clientes=[];const us={};r.dias.forEach(x=>x.clientes.forEach(id=>us[id]=1));d.clientes=sugestoes(d,us).slice(0,META_DIA).map(o=>o.c.id)}})});
+  const addExtra=(sem,i,v)=>{if(!MUN){toast("Carregando cidades… tente de novo em 2 segundos.");carregarMun().then(()=>render());return false}const k=acharMun(v);if(!k){toast("Não achei essa cidade. Digite o nome e escolha na lista que aparece.",3500);return false}const mu=MUN[k];
+    mudarRota(sem,r=>{const d=r.dias[i];const ja=cidsDia(d).some(c=>c.uf===k.slice(0,2)&&norm(c.cidade)===k.slice(3));if(ja)return;
+      const nc={cidade:mu[2],uf:k.slice(0,2),lat:mu[0],lng:mu[1]};
+      if(!d.cidade){Object.assign(d,nc)}else d.extras=(d.extras||[]).concat([nc]);
+      const us={};r.dias.forEach(x=>x.clientes.forEach(id=>us[id]=1));
+      const perto=sugestoes({lat:nc.lat,lng:nc.lng,data:d.data,cidade:nc.cidade,uf:nc.uf},us).filter(o=>o.km<=RAIO_KM).slice(0,Math.max(1,META_DIA-d.clientes.length));
+      d.clientes=d.clientes.concat(perto.map(o=>o.c.id))});
+    toast(mu[2]+" incluída no dia ✓");return true};
+  on("[data-rxadd]","change",e=>{const v=e.target.value.trim();if(!v)return;if(addExtra(semanaDe(rotaOff),+e.target.dataset.rxadd,v))e.target.value=""});
+  on("[data-rxhoje]","change",e=>{const v=e.target.value.trim();if(!v)return;const sem=semanaDe(0),hj=isoD(new Date());const r=minhaRota(sem);const i=r?r.dias.findIndex(x=>x.data===hj):-1;if(i<0)return;if(addExtra(sem,i,v))e.target.value=""});
+  on("[data-rxdel]","click",e=>{const [i,j]=e.currentTarget.dataset.rxdel.split("|").map(Number);mudarRota(semanaDe(rotaOff),r=>{const d=r.dias[i];d.extras=(d.extras||[]).filter((_,z)=>z!==j)})});
   on("[data-rigual]","click",e=>{const i=+e.currentTarget.dataset.rigual,sem=semanaDe(rotaOff);
     mudarRota(sem,r=>{const p=r.dias[i-1],d=r.dias[i];Object.assign(d,{cidade:p.cidade,uf:p.uf,lat:p.lat,lng:p.lng});const us={};r.dias.forEach(x=>x.clientes.forEach(id=>us[id]=1));d.clientes=sugestoes(d,us).slice(0,META_DIA).map(o=>o.c.id)})});
   on("[data-radd]","click",e=>{const [i,id]=e.currentTarget.dataset.radd.split("|");mudarRota(semanaDe(rotaOff),r=>{if(!r.dias[+i].clientes.includes(id))r.dias[+i].clientes.push(id)})});
@@ -845,9 +868,8 @@ function bindMapaRota(on){
       if(!m||!m.trim()){toast("Para mudar a rota, diga o motivo.",3500);return}
       mudarRota(sem,r=>{fn(r);r.mudancas=(r.mudancas||[]).concat([{em:new Date().toISOString(),motivo:m.trim().slice(0,200),antes:(r0.trajeto.paradas||[]).map(p=>p.cidade).join(" → ")}])})}
     else mudarRota(sem,fn)};
-  on("#rtAdd","change",e=>{const v=e.target.value.trim();e.target.value="";if(!v)return;const m=v.match(/^(.*)\/\s*([A-Za-z]{2})$/);let k=m?m[2].toUpperCase()+"|"+norm(m[1]):null;
-    if(!k||!MUN[k]){const ks=Object.keys(MUN).filter(x=>ufsRegiao().includes(x.slice(0,2))&&x.slice(3)===norm(v));k=ks[0]||null}
-    if(!k||!MUN[k]){toast("Escolha a cidade na lista que aparece.",3500);return}const mu=MUN[k];
+  on("#rtAdd","change",e=>{const v=e.target.value.trim();e.target.value="";if(!v)return;const k=acharMun(v);
+    if(!k){toast("Não achei essa cidade. Digite o nome e escolha na lista que aparece.",3500);return}const mu=MUN[k];
     {const rr=minhaRota(tSem()),pp=rr&&rr.trajeto&&rr.trajeto.paradas||[],ul=pp[pp.length-1];if(ul&&ul.uf===k.slice(0,2)&&norm(ul.cidade)===k.slice(3))return}
     mudarTrajeto(r=>{r.trajeto=r.trajeto||{};r.trajeto.paradas=(r.trajeto.paradas||[]).concat([{cidade:mu[2],uf:k.slice(0,2),lat:mu[0],lng:mu[1]}]);delete r.trajeto.km});
     setTimeout(()=>{const n=$("#rtAdd");if(n)n.focus()},50)});
@@ -866,7 +888,7 @@ function bindMapaRota(on){
     try{const r=await call("cliente",{cliente:{id:c.id,nome:c.nome,prioridade:k,prioridadePor:S.quem.usuario}});Object.assign(c,r.cliente);salvarCache();toast("Classificado como "+k+" ✓")}
     catch(err){c.prioridade=ant;salvarCache();render();toast((err&&err.msg)||"Sem internet. Tente de novo.",3500)}});
   on("[data-rmais]","click",e=>{rotaMais[+e.currentTarget.dataset.rmais]=1;render()});
-  on("[data-rlimpa]","click",e=>{const i=+e.currentTarget.dataset.rlimpa;if(!confirm("Limpar a cidade e os clientes deste dia?"))return;mudarRota(semanaDe(rotaOff),r=>Object.assign(r.dias[i],{cidade:"",uf:"",lat:null,lng:null,clientes:[]}))});
+  on("[data-rlimpa]","click",e=>{const i=+e.currentTarget.dataset.rlimpa;if(!confirm("Limpar a cidade e os clientes deste dia?"))return;mudarRota(semanaDe(rotaOff),r=>Object.assign(r.dias[i],{cidade:"",uf:"",lat:null,lng:null,clientes:[],extras:[]}))});
 }
 
 function bind(){
