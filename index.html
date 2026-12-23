@@ -363,13 +363,22 @@ async function _sincronizar(){
   try{
     // 1) arquivos pendentes
     const mapa={}; for(const [k,v] of await IDB.all("mapa")) mapa[k]=v;
+    // um arquivo que não sobe não pode travar os outros nem os lançamentos: segue em frente e tenta de novo na próxima vez
+    const falhas=[];
     for(const [id,b] of await IDB.all("blobs")){
       if(mapa[id]) continue;
-      const r=await api("enviarArquivo",{nome:b.nome,mime:b.tipo,vin:b.vin,b64:await blobB64(b.blob)});
-      mapa[id]=r.id; await IDB.put("mapa",id,r.id);
-      if(/^image\//.test(b.tipo)) await IDB.put("thumbs",r.id,b.blob);
-      await IDB.del("blobs",id);
+      try{
+        const r=await api("enviarArquivo",{nome:b.nome,mime:b.tipo,vin:b.vin,b64:await blobB64(b.blob)});
+        mapa[id]=r.id; await IDB.put("mapa",id,r.id);
+        if(/^image\//.test(b.tipo)) await IDB.put("thumbs",r.id,b.blob);
+        await IDB.del("blobs",id);
+      }catch(e){
+        if(!navigator.onLine) throw e;
+        falhas.push((b.nome||"arquivo")+" ("+Math.round((b.blob&&b.blob.size||0)/1024)+" KB): "+(e&&e.message||e));
+        await IDB.put("blobs",id,{...b,tentativas:(b.tentativas||0)+1,ultimoErro:String(e&&e.message||e).slice(0,200)});
+      }
     }
+    if(falhas.length) avisoTopo("Não consegui enviar "+falhas.length+" arquivo(s) — os lançamentos seguem e o arquivo é tentado de novo: "+falhas[0],"bad");
     // troca ids locais por ids do Drive nos documentos
     for(const col of ["maquinas","lancamentos"]) for(const [id,d] of LOCAL[col]){ if(trocarIds(d,mapa)) await gravarLocal(col,id,d,true); }
     // 2) documentos alterados
@@ -447,7 +456,7 @@ function sair(){ (async()=>{ const p=(await IDB.all("blobs")).length+(await IDB.
 
 /* ---------- ponte com o app ---------- */
 window.claude={ use: async n=>({db:DB_SHIM, assets:ASSETS_SHIM, user:USER_SHIM, downloads:DOWNLOADS_SHIM})[n]||null };
-const APP_VERSAO="2026-12-22c";
+const APP_VERSAO="2026-12-23a";
 /* ---------- endereço antigo: aviso de mudança ---------- */
 (function(){ if(location.hostname!=="pedroinojosa5.github.io") return;
   const NOVO="https://rodoapmaquinas.github.io/";
