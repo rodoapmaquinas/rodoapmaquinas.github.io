@@ -1697,11 +1697,59 @@ function totalBrutoMes(){if(!NFS||!vendas||!units)return null;const mes=today.sl
     if(!ch||!mgNum(f.nac)){sem.push(((u&&u.modelo)||l.nome)+" "+(v.cliente||""));return}
     const r=mgCalc(f);total+=r.total;fat+=r.preco;its.push({modelo:f.modelo,preco:r.preco,total:r.total})});
   return {mes:MESES_PT[+mes.slice(5,7)-1],n,total,fat,fatTodas,sem,its}}
+/* ---- Anexar NF de entrada de máquina nova: grava o custo (NF de entrada) do chassi para a margem ---- */
+function semNfEntrada(){if(!NFS||!units)return [];return units.filter(u=>u.chassi&&u.situacao==="brasil"&&!(NFS[String(u.chassi).toUpperCase()]||{}).entrada&&!mgNum(((MGS||{})[String(u.chassi).toUpperCase()]||{}).nac))}
+function lerNfXml(txt){const x=new DOMParser().parseFromString(txt,"application/xml");const g=(n,el)=>{const e=(el||x).getElementsByTagName(n)[0];return e?e.textContent.trim():""};
+  if(!x.getElementsByTagName("infNFe").length)return null;
+  const emit=x.getElementsByTagName("emit")[0],dest=x.getElementsByTagName("dest")[0];
+  const itens=[...x.getElementsByTagName("det")].map(d=>{const desc=g("xProd",d),inf=g("infAdProd",d),tudo=(desc+" "+inf).toUpperCase();
+    const ch=(tudo.match(/CHASSI\s*:?\s*([A-Z0-9]{14,17})/)||tudo.match(/\b((?:CLW|FTC|CHS|FTT)[A-Z0-9]{11,14})\b/)||[])[1]||"";
+    const md=((tudo.match(/\b(F[LRBY]\s?-?\d{2,3}[A-Z0-9]*)/)||[])[1]||"").replace(/[\s-]/g,"");
+    return {descricao:desc,modelo:md,chassi:ch,ano:"",valor:+g("vProd",d)||0}});
+  return {numero:g("nNF"),dataEmissao:(g("dhEmi")||g("dEmi")).slice(0,10),emitente:g("xNome",emit),destinatario:g("xNome",dest),valorTotal:+g("vNF")||0,tipo:g("tpNF")==="0"?"entrada":"saida",itens}}
+function abrirNfNova(){
+  drawer("Anexar NF (máquina nova)",`<p class="muted" style="font-size:14px">Anexe a NF de entrada da máquina que chegou (XML, PDF ou foto). O valor da NF vira o custo do chassi e a margem passa a ser calculada automaticamente quando ela for vendida.</p>
+    <label>Arquivo da NF (XML, PDF ou foto)<input id="nnFile" type="file" accept=".xml,text/xml,application/xml,application/pdf,image/jpeg,image/png,image/webp"></label>
+    <button class="btn ghost" id="nnRead" type="button">Ler NF</button><div id="nnSt" class="muted" style="font-size:13px"></div><div id="nnItens" style="display:flex;flex-direction:column;gap:8px"></div>`,
+    `<span></span><button class="btn" id="nnSave" type="button" disabled>Salvar custo das máquinas</button>`);
+  let lido=null,docInfo=null;
+  $("#nnRead").onclick=async()=>{const f=$("#nnFile").files&&$("#nnFile").files[0];if(!f){toast("Escolha o arquivo da NF");return}
+    const st=$("#nnSt"),b=$("#nnRead");b.disabled=true;st.textContent="Lendo a nota fiscal…";
+    try{let d=null;
+      if(/\.xml$/i.test(f.name)||/xml/.test(f.type))d=lerNfXml(await f.text());
+      if(!d)d=await readDoc(f,PROMPT_NF_MAQ);
+      docInfo=await storeDoc(f,"NF entrada"+(d&&d.numero?" "+d.numero:""));
+      lido=d;const its=(d.itens||[]).filter(i=>i&&(i.chassi||i.modelo||i.valor));
+      if(!its.length)its.push({modelo:"",chassi:"",valor:d.valorTotal||0});
+      if(its.length>1&&its.every(i=>!i.valor)&&d.valorTotal)its.forEach(i=>i.valor=Math.round(d.valorTotal/its.length*100)/100);
+      st.innerHTML=`NF <b>${esc(d.numero||"?")}</b>${d.dataEmissao?" de "+esc(dt(d.dataEmissao)):""}${d.emitente?" · "+esc(d.emitente):""}${d.valorTotal?" · total "+brlv(d.valorTotal):""}. Confira chassi e valor de cada máquina:`;
+      $("#nnItens").innerHTML=its.map((i,k)=>{const ch=String(i.chassi||"").toUpperCase().replace(/\s/g,"");const u=ch&&units.find(x=>String(x.chassi||"").toUpperCase()===ch);
+        return `<div class="card" style="padding:10px;display:flex;flex-direction:column;gap:6px" data-nn="${k}"><div class="row"><label>Chassi<input data-nnk="chassi" class="mono" value="${esc(ch)}"></label><label>Modelo<input data-nnk="modelo" value="${esc(i.modelo||(u&&u.modelo)||"")}"></label></div>
+          <label>Custo (valor da NF de entrada, R$)<input data-nnk="valor" inputmode="decimal" value="${String(i.valor||"").replace(".",",")}"></label>
+          <span class="muted" style="font-size:12px">${u?"No estoque: "+esc(u.modelo)+" · "+esc(u.filial||"")+(u.situacao!=="brasil"?" · situação "+esc(ST[u.situacao]||u.situacao):""):ch?"Chassi não encontrado no estoque — o custo fica gravado e é usado quando a máquina for cadastrada/vendida.":"Informe o chassi."}</span></div>`}).join("");
+      $("#nnSave").disabled=false;
+    }catch(e){st.textContent=docErr(e)}finally{b.disabled=false}};
+  $("#nnSave").onclick=async()=>{if(!db)return;const ls=[...document.querySelectorAll("[data-nn]")].map(el=>{const o={};el.querySelectorAll("[data-nnk]").forEach(x=>o[x.dataset.nnk]=x.value.trim());return o})
+      .map(o=>({chassi:o.chassi.toUpperCase().replace(/\s/g,""),modelo:o.modelo.toUpperCase(),valor:mgNum(o.valor)})).filter(o=>o.chassi&&o.valor>0);
+    if(!ls.length){toast("Informe chassi e valor");return}
+    const b=$("#nnSave");b.disabled=true;
+    try{const cur=await db.doc("app/margens").get().then(x=>x.data()||{}).catch(()=>({}));const it={...(cur.itens||{})};
+      const nf={numero:(lido&&lido.numero)||"",data:(lido&&lido.dataEmissao)||today,emitente:(lido&&lido.emitente)||"",doc:docInfo||null};
+      ls.forEach(o=>{it[o.chassi]={...(it[o.chassi]||{}),nac:o.valor,modelo:o.modelo||((it[o.chassi]||{}).modelo)||"",nfEntrada:{...nf,valor:o.valor},em:new Date().toISOString(),por:"diretoria"}});
+      await db.doc("app/margens").set({...cur,itens:it});MGS=it;
+      // anexa a NF na ficha da máquina do estoque, quando o chassi existe
+      const set=new Set(ls.map(o=>o.chassi));let mud=false;
+      const next=units.map(u=>{const c=String(u.chassi||"").toUpperCase();if(!set.has(c)||!docInfo)return u;mud=true;return {...u,docs:[...(u.docs||[]),{...docInfo}]}});
+      if(mud)await saveUnits(next);
+      toast(ls.length===1?"Custo da máquina salvo":ls.length+" máquinas com custo salvo");close();render();
+    }catch(e){toast("Não foi possível salvar. Tente de novo.");b.disabled=false}};
+}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-nfnova]");if(b){e.preventDefault();abrirNfNova()}});
 function totalBrutoHtml(){if(!EH_DIR)return "";const t=totalBrutoMes();if(!t)return `<section class="card" style="padding:12px 16px;margin-bottom:12px"><span class="muted">Calculando total bruto do mês…</span></section>`;
   return `<section class="card" style="padding:12px 16px;margin-bottom:12px;display:flex;gap:24px;flex-wrap:wrap;align-items:center">
     <div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em">Total faturamento ${esc(t.mes)}</div><div style="font-family:var(--display);font-size:28px;font-weight:700">${t.fatTodas?brlv(t.fatTodas):"R$ 0"}</div></div>
     <div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em">Total margem bruta ${esc(t.mes)}</div><div style="font-family:var(--display);font-size:28px;font-weight:700;color:${(()=>{const cm=t.its.filter(x=>mgMeta(x.modelo)!=null),pm=cm.reduce((a,x)=>a+x.preco,0),mp=pm?cm.reduce((a,x)=>a+x.preco*mgMeta(x.modelo),0)/pm:null;return t.total<0||(mp!=null&&t.fat&&t.total/t.fat*100<mp)?"#c2452d":"#2e7d32"})()}">${t.total?brlv(t.total):"R$ 0"}${t.fat?` <span style="font-size:16px">${(t.total/t.fat*100).toFixed(1).replace(".",",")}%</span>`:""}</div></div>
-    <div class="muted" style="font-size:13px">${t.n} máquina${t.n===1?"":"s"} faturada${t.n===1?"":"s"} em ${esc(t.mes)} · <b>${t.n-t.sem.length} de ${t.n}</b> com margem calculada${t.fat&&t.fat!==t.fatTodas?" (margem sobre "+brlv(t.fat)+")":""}${t.sem.length?`<br><span style="color:#c2452d">Fora do total (sem NF de entrada): ${esc(t.sem.join("; "))}</span>`:""}</div><div style="flex-basis:100%">${segTabela(t.its,"Margem por segmento · máquinas faturadas em "+t.mes)}</div></section>`}
+    <div class="muted" style="font-size:13px">${t.n} máquina${t.n===1?"":"s"} faturada${t.n===1?"":"s"} em ${esc(t.mes)} · <b>${t.n-t.sem.length} de ${t.n}</b> com margem calculada${t.fat&&t.fat!==t.fatTodas?" (margem sobre "+brlv(t.fat)+")":""}${t.sem.length?`<br><span style="color:#c2452d">Fora do total (sem NF de entrada): ${esc(t.sem.join("; "))}</span>`:""}</div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn" type="button" data-nfnova="1">Anexar NF (máquina nova)</button>${(()=>{const n=semNfEntrada().length;return n?`<span class="muted" style="font-size:12px">${n} máquina${n===1?"":"s"} no Estoque Brasil sem NF de entrada</span>`:""})()}</div><div style="flex-basis:100%">${segTabela(t.its,"Margem por segmento · máquinas faturadas em "+t.mes)}</div></section>`}
 function margemCel(pd){if(!EH_DIR)return "";if(!NFS)return `<td class="num muted" style="font-size:12px">…</td>`;const m=margemPedido(pd);
   if(!m||!m.n)return `<td class="num muted" style="font-size:12px">${m&&m.falta.length?"falta "+esc(m.falta.join(", ")):"—"}</td>`;
   const ok=m.meta!=null?(m.pct*100>=m.meta):null,cor=m.total<0||ok===false?"#c2452d":ok?"#2e7d32":"inherit";
@@ -2059,7 +2107,7 @@ function openPropCfg(){
 
 /* ---------- Arrastar e soltar arquivos ---------- */
 (()=>{
-  const ACT={pfFile:"pfRead",vNfFile:"vNfRead",eNfFile:"eNfRead",pDocFile:"pDocAdd",pdNfFile:"pdNfRead"};
+  const ACT={nnFile:"nnRead",pfFile:"pfRead",vNfFile:"vNfRead",eNfFile:"eNfRead",pDocFile:"pDocAdd",pdNfFile:"pdNfRead"};
   let depth=0,veil=null;
   const hasFiles=e=>e.dataTransfer&&[...e.dataTransfer.types].includes("Files");
   const target=()=>{const d=document.querySelector(".drawer");return d?d.querySelector("input[type=file]"):null};
