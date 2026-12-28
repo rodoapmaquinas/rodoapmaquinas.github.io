@@ -101,8 +101,12 @@ function sair(soLimpar){S={token:null,quem:null,vend:[]};salvarSessao();try{loca
 window.__sairVis=()=>{if(confirm("Sair do módulo de visitas?"))sair()};
 
 /* ---------- fila offline (IndexedDB): visita fica guardada no celular até subir ---------- */
-const IDB=(()=>{let p=null;const db=()=>p||(p=new Promise((ok,er)=>{const r=indexedDB.open("rodoap-visitas",1);r.onupgradeneeded=()=>r.result.createObjectStore("fila",{keyPath:"id"});r.onsuccess=()=>ok(r.result);r.onerror=()=>er(r.error)}));
-  const tx=(m,f)=>db().then(d=>new Promise((ok,er)=>{const t=d.transaction("fila",m);const s=t.objectStore("fila");const r=f(s);t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>er(t.error)}));
+const IDB=(()=>{let p=null;
+  // iPhone: a conexão do IndexedDB morre quando o app vai para segundo plano; reabre e tenta de novo, com limite de tempo
+  const comTempo=(pr,ms)=>Promise.race([pr,new Promise((_,er)=>setTimeout(()=>er(new Error("IDB timeout")),ms))]);
+  const db=()=>p||(p=comTempo(new Promise((ok,er)=>{const r=indexedDB.open("rodoap-visitas",1);r.onupgradeneeded=()=>r.result.createObjectStore("fila",{keyPath:"id"});r.onsuccess=()=>{const d=r.result;d.onclose=()=>{p=null};d.onversionchange=()=>{try{d.close()}catch(e){}p=null};ok(d)};r.onerror=()=>er(r.error);r.onblocked=()=>er(new Error("IDB blocked"))}),8000).catch(e=>{p=null;throw e}));
+  const tx1=(m,f)=>db().then(d=>comTempo(new Promise((ok,er)=>{const t=d.transaction("fila",m);const s=t.objectStore("fila");const r=f(s);t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>er(t.error);t.onabort=()=>er(t.error||new Error("IDB abort"))}),10000));
+  const tx=(m,f)=>tx1(m,f).catch(()=>{p=null;return tx1(m,f)});
   return{put:o=>tx("readwrite",s=>s.put(o)),del:id=>tx("readwrite",s=>s.delete(id)),all:()=>tx("readonly",s=>s.getAll())}})();
 let filaN=0, enviando=false;
 async function contarFila(){try{filaN=((await IDB.all())||[]).length}catch(e){filaN=0}}
@@ -345,7 +349,15 @@ async function concluir(){
   if(falta.length){er.textContent="Falta: "+falta.join(", ")+".";return}
   const b=$("#bSalvar");b.disabled=true;b.textContent="Guardando…";
   const it={id:r.id,visita:{id:r.id,clienteId:r.clienteId,checkin:r.checkin,checkout:new Date().toISOString(),gps:r.gps,fotos:r.fotos.map(f=>({b64:f.b64,mini:f.mini,em:f.em})),resumo:r.resumo.trim(),modelos:r.modelos,temperatura:r.temperatura,proximo:r.proximo.trim(),retorno:r.retorno,prospectNovo:!!r.clienteNovo,viagemId:VIAG?VIAG.id:""}};
-  await IDB.put(it);rascunho=null;await contarFila();
+  let guardou=false;try{await IDB.put(it);guardou=true}catch(e){}
+  if(!guardou){
+    // não conseguiu guardar no celular: envia direto para o servidor
+    try{for(const f of it.visita.fotos){if(!f.ref){const x=await call("foto",{b64:f.b64,type:"image/jpeg",nome:"visita_"+it.id+"_"+(it.visita.fotos.indexOf(f)+1)+".jpg"});f.ref=x.ref;delete f.b64}}
+      const x=await call("salvar",{visita:it.visita});D.visitas=D.visitas.filter(v=>v.id!==x.visita.id).concat([x.visita]);salvarCache();
+      rascunho=null;toast("Visita enviada ✓",3000);go({v:"home"});return}
+    catch(e){b.disabled=false;b.textContent="Concluir visita";er.textContent=navigator.onLine?"Não consegui salvar agora. Toque em Concluir visita de novo. Não feche o app para não perder a visita.":"Sem internet e o celular não deixou guardar a visita. Espere o sinal voltar e toque em Concluir visita de novo.";return}
+  }
+  rascunho=null;await contarFila();
   toast(navigator.onLine?"Enviando visita…":"Sem internet: a visita ficou guardada no celular e sobe sozinha quando voltar o sinal.",4000);
   go({v:"home"});enviarFila();
 }
